@@ -265,6 +265,19 @@ inline const std::set<std::string>& featuriserFlags(const std::string& port) {
                    "physicality", "propagate-from", "propagation-steps", "sequence", "steering"}}};
   return s.at(port);
 }
+// the switches among those names: the exporter reads each one with args.has, so it is written bare (--wide-tokens).
+// Every other name above takes a value, as --max-msa=1024 does. --cyclic-chains, --atomize and --template-slots take
+// one too, and af3_export.h refuses a bare one of each with its own message (chai_cyclic_test.py,
+// af3_export_bounds_test.cpp), so they are left to those checks and listed here.
+inline const std::set<std::string>& featuriserSwitches(const std::string& port) {
+  static const std::map<std::string, std::set<std::string>> s = {
+      {"af3", {"annotated-topology", "atomize", "cyclic-chains", "no-span-chains", "no-weights", "physical-guidance",
+               "search", "search-templates", "template-slots", "wide-tokens"}},
+      {"af2", {"annotated-topology", "defaults", "search", "use-dropout"}},
+      {"ef2", {"annotated-topology"}},
+      {"bioemu2", {"annotated-topology", "physicality", "steering"}}};   // (--physicality and --steering take an optional value)
+  return s.at(port);
+}
 // a name the program does not know is refused: --a3ms=<file> featurised with no alignment, and exited 0. 🔴 ONLY A FEATURISER
 // PROGRAM'S OWN main CALLS THIS: a port hands featuriseAf3Into and its siblings the whole command, --steps and all.
 // (no output directory: the program prints its usage instead)
@@ -274,8 +287,14 @@ inline void refuseUnknownFlags(const Args& args, const std::string& port) {
     const std::string n = flagName(a);
     if (port == "af3" && n == "physical-guidance" && a != "--physical-guidance")
       throw std::runtime_error("--physical-guidance takes no value");
-    if (a.compare(0, 2, "--") != 0 || processFlags().count(n) || featuriserFlags(port).count(n)) continue;
-    throw std::runtime_error("unknown flag --" + n + ": " + port + "-featurise does not take this flag");
+    if (a.compare(0, 2, "--") != 0 || processFlags().count(n)) continue;
+    if (!featuriserFlags(port).count(n))
+      throw std::runtime_error("unknown flag --" + n + ": " + port + "-featurise does not take this flag");
+    // "--max-msa 2" gave no value: an exporter reads a flag's value from "--max-msa=2" alone, so the 2 stood as a word
+    // of its own and the default depth was featurised. checkInputFlags (standalone.cpp) refuses this on the front end's
+    // own flags; a featuriser program took it and exited 0.
+    if (a == "--" + n && !featuriserSwitches(port).count(n))
+      throw std::runtime_error(a + " takes a value: " + a + "=<...>");
   }
 }
 

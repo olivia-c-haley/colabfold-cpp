@@ -1,4 +1,5 @@
-"""Each featuriser program refuses a flag it does not know, by name (standalone.h, refuseUnknownFlags).
+"""Each featuriser program refuses a flag it does not know, and a value flag written with a space
+(standalone.h, refuseUnknownFlags).
 
     LOCALFOLD_TEST_NATIVE=/absolute/path/to/featurise python3 featurise/unknown_flags_test.py
 """
@@ -22,6 +23,14 @@ def known(port):
     """featuriserFlags' names for a program, as standalone.h has them."""
     text = (ROOT / 'standalone.h').read_text()
     body = text[text.index('featuriserFlags(const std::string& port) {'):]
+    body = body[:body.index('return s.at(port)')]
+    return set(re.findall(r'"([a-z0-9-]+)"', re.search(r'\{"%s", \{(.*?)\}\}' % port, body, re.S).group(1)))
+
+
+def switches(port):
+    """featuriserSwitches' names for a program, as standalone.h has them."""
+    text = (ROOT / 'standalone.h').read_text()
+    body = text[text.index('featuriserSwitches(const std::string& port) {'):]
     body = body[:body.index('return s.at(port)')]
     return set(re.findall(r'"([a-z0-9-]+)"', re.search(r'\{"%s", \{(.*?)\}\}' % port, body, re.S).group(1)))
 
@@ -73,6 +82,29 @@ class UnknownFlags(unittest.TestCase):
             with self.subTest(port=port):
                 r = self.run_port(port, f'--sequence={SEQUENCE}', *run)
                 self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_value_flag_written_with_a_space_is_refused(self):
+        # "--max-msa 2" left the value as a word of its own: the default depth was featurised, and the program exited 0.
+        for port in RUNS:
+            for name in sorted(known(port) - switches(port)):
+                with self.subTest(port=port, name=name):
+                    r = self.run_port(port, f'--sequence={SEQUENCE}', *(RUNS[port] or []), f'--{name}', '2')
+                    self.assertNotEqual(r.returncode, 0)
+                    self.assertIn(f'--{name} takes a value: --{name}=<...>', r.stderr)
+
+    def test_a_switch_is_still_read_bare(self):
+        for port in RUNS:
+            for name in sorted(switches(port)):
+                with self.subTest(port=port, name=name):
+                    self.assertNotIn('takes a value', self.run_port(port, f'--{name}').stderr)
+
+    def test_the_switch_list_holds_every_name_the_exporters_read_bare(self):
+        # --cyclic-chains and --steering are read by their own compare, not args.has (see standalone.h).
+        for port, header in EXPORTERS.items():
+            with self.subTest(port=port):
+                bare = set(re.findall(r'args\.has\("([a-z0-9-]+)"', (ROOT / header).read_text()))
+                self.assertEqual(bare - switches(port) - PROCESS, set())
+                self.assertEqual(switches(port) - known(port), set())
 
     def test_the_lists_hold_every_name_the_exporters_read(self):
         for port, header in EXPORTERS.items():
